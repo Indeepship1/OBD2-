@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Tacoma Monitor</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" data-page="drive">
+
+    <!-- Status strip: always visible, deliberately quiet -->
+    <header class="status">
+      <span class="page-name" id="pageName">DRIVE</span>
+      <span class="dots" id="pageDots"></span>
+      <span class="spacer"></span>
+      <span class="badge mil hidden" id="milBadge">CHECK ENGINE <b id="dtcCount"></b></span>
+      <span class="badge link" id="linkBadge">NO LINK</span>
+      <span class="clock" id="clock">--:--</span>
+    </header>
+
+    <!-- Critical alert banner: only appears when something needs attention now -->
+    <div class="banner hidden" id="banner"></div>
+
+    <!-- ================= DRIVE ================= -->
+    <section class="page" id="page-drive">
+      <div class="shiftbar" id="shiftbar"></div>
+
+      <div class="drive-grid">
+        <div class="col">
+          <div class="tile" data-key="coolant_f">
+            <div class="label">COOLANT</div>
+            <div class="value"><span data-v>--</span><small>°F</small></div>
+          </div>
+          <div class="tile" data-key="atf_pan_f">
+            <div class="label">TRANS FLUID</div>
+            <div class="value"><span data-v>--</span><small>°F</small></div>
+          </div>
+        </div>
+
+        <div class="hero">
+          <div class="speed"><span id="speed">--</span></div>
+          <div class="speed-unit">MPH</div>
+          <div class="hero-sub">
+            <div><span class="gear" id="gear">–</span><label>GEAR</label></div>
+            <div><span id="rpm">----</span><label>RPM</label></div>
+          </div>
+        </div>
+
+        <div class="col">
+          <div class="tile" data-key="fuel_pct">
+            <div class="label">FUEL</div>
+            <div class="value"><span data-v>--</span><small>%</small></div>
+            <div class="foot"><span data-derived="range">--</span> mi range</div>
+          </div>
+          <div class="tile" data-key="voltage">
+            <div class="label">BATTERY</div>
+            <div class="value"><span data-v>--.-</span><small>V</small></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="drive-foot">
+        <div class="mpg">
+          <label>MPG</label>
+          <div class="mpg-bar"><div id="mpgFill"></div><i id="mpgAvgTick"></i></div>
+          <span data-derived="mpg_inst">--</span>
+        </div>
+        <div class="stat"><label>TRIP AVG</label><span data-derived="mpg_trip">--.-</span></div>
+        <div class="stat"><label>TRIP MI</label><span data-derived="trip_mi">--.-</span></div>
+      </footer>
+    </section>
+
+    <!-- ================= TOW ================= -->
+    <section class="page" id="page-tow">
+      <div class="tow-grid">
+        <div class="tile big" data-key="atf_pan_f">
+          <div class="label">ATF PAN</div>
+          <div class="value"><span data-v>--</span><small>°F</small></div>
+          <canvas class="spark" data-spark="atf_pan_f"></canvas>
+        </div>
+        <div class="tile big" data-key="atf_conv_f">
+          <div class="label">ATF POST-CONVERTER</div>
+          <div class="value"><span data-v>--</span><small>°F</small></div>
+          <canvas class="spark" data-spark="atf_conv_f"></canvas>
+        </div>
+        <div class="tile big" data-key="coolant_f">
+          <div class="label">COOLANT</div>
+          <div class="value"><span data-v>--</span><small>°F</small></div>
+          <canvas class="spark" data-spark="coolant_f"></canvas>
+        </div>
+      </div>
+      <div class="row4">
+        <div class="tile" data-key="load_pct"><div class="label">ENGINE LOAD</div><div class="value"><span data-v>--</span><small>%</small></div></div>
+        <div class="tile" data-key="iat_f"><div class="label">INTAKE AIR</div><div class="value"><span data-v>--</span><small>°F</small></div></div>
+        <div class="tile"><div class="label">GEAR · RPM</div><div class="value"><span data-derived="gear">–</span><small data-derived="rpm_s">----</small></div></div>
+        <div class="tile"><div class="label">SPEED</div><div class="value"><span data-derived="speed">--</span><small>mph</small></div></div>
+      </div>
+    </section>
+
+    <!-- ================= TRAIL ================= -->
+    <section class="page" id="page-trail">
+      <div class="trail-grid">
+        <div class="tile big"><div class="label">ELEVATION (BARO)</div><div class="value"><span data-derived="elev_ft">----</span><small>ft</small></div><div class="foot">baro sensor · ±200 ft</div></div>
+        <div class="tile big" data-key="throttle_pct"><div class="label">THROTTLE</div><div class="value"><span data-v>--</span><small>%</small></div><div class="hbar"><div data-bar="throttle_pct"></div></div></div>
+        <div class="tile big" data-key="rpm"><div class="label">RPM</div><div class="value"><span data-v>----</span></div><div class="hbar"><div data-bar="rpm"></div></div></div>
+      </div>
+      <div class="row4">
+        <div class="tile" data-key="atf_pan_f"><div class="label">ATF</div><div class="value"><span data-v>--</span><small>°F</small></div></div>
+        <div class="tile" data-key="coolant_f"><div class="label">COOLANT</div><div class="value"><span data-v>--</span><small>°F</small></div></div>
+        <div class="tile" data-key="voltage"><div class="label">BATTERY</div><div class="value"><span data-v>--.-</span><small>V</small></div></div>
+        <div class="tile"><div class="label">SPEED</div><div class="value"><span data-derived="speed">--</span><small>mph</small></div></div>
+      </div>
+    </section>
+
+    <!-- ================= DIAG ================= -->
+    <section class="page" id="page-diag">
+      <div class="diag-grid">
+        <div class="tile codes">
+          <div class="label">TROUBLE CODES</div>
+          <ul id="dtcList"><li class="ok">No codes stored</li></ul>
+        </div>
+        <div class="tile trims">
+          <div class="label">FUEL TRIMS %</div>
+          <table>
+            <tr><th></th><th>SHORT</th><th>LONG</th></tr>
+            <tr><th>BANK 1</th><td data-trim="stft_b1">--</td><td data-trim="ltft_b1">--</td></tr>
+            <tr class="b2"><th>BANK 2</th><td data-trim="stft_b2">--</td><td data-trim="ltft_b2">--</td></tr>
+          </table>
+          <div class="foot">LTFT beyond ±10% is worth a look (vacuum leak, MAF, injectors)</div>
+        </div>
+      </div>
+      <div class="row4">
+        <div class="tile" data-key="timing_deg"><div class="label">TIMING ADV</div><div class="value"><span data-v>--</span><small>°</small></div></div>
+        <div class="tile" data-key="maf_gs"><div class="label">MAF</div><div class="value"><span data-v>--</span><small>g/s</small></div></div>
+        <div class="tile" data-key="load_pct"><div class="label">LOAD</div><div class="value"><span data-v>--</span><small>%</small></div></div>
+        <div class="tile"><div class="label">LINK</div><div class="value small"><span id="linkDetail">--</span></div></div>
+      </div>
+    </section>
+
+    <!-- Touch zones: tap left/right third of screen to change page.
+         Big targets on purpose — no small buttons while driving. -->
+    <div class="tapzone left" id="tapPrev" aria-label="Previous page"></div>
+    <div class="tapzone right" id="tapNext" aria-label="Next page"></div>
+  </div>
+
+  <script src="profile.js"></script>
+  <script src="simulator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

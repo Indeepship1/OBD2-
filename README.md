@@ -1,0 +1,41 @@
+# obd2-sensor
+
+A low-cost OBD-II monitor for trucks, built on an ESP32-S3 with a 4.3" touchscreen. It plugs into the OBD port and shows what the factory cluster doesn't: transmission temperature, exact coolant temperature, battery voltage, gear, elevation and heading, diesel data, and trouble codes. You swipe between pages. It records every trip with GPS on a microSD card and syncs over your home WiFi after you park.
+
+First vehicle: a 2020 Toyota Tacoma TRD Off-Road V6. The design supports other trucks through vehicle profiles.
+
+**Status:** step 1 of [the plan](docs/plan.md) is done (scaffold). Nothing works on a truck yet.
+
+## Layout
+
+| Folder | Contents |
+|---|---|
+| `firmware/` | Main firmware for the Waveshare ESP32-S3-Touch-LCD-4.3B (PlatformIO, Arduino framework) |
+| `desk-truck/` | Firmware for a spare ESP-WROOM-32 that imitates a truck on the desk, for testing without the vehicle |
+| `profiles/` | Vehicle profiles (step 4) |
+| `enclosure/` | 3D-printable housing (deferred) |
+| `docs/` | [Plan and decisions](docs/plan.md), [hardware notes](docs/hardware.md) |
+| `archive/pi-prototype/` | Earlier Raspberry Pi prototype (web display + Python OBD reader), kept for its design notes and Tacoma math |
+
+## Build
+
+```bash
+pip install platformio
+cd firmware && pio run        # main board
+cd desk-truck && pio run      # desk test board
+pio run -t upload             # flash over USB-C
+```
+
+## Parts (Amazon)
+
+| Part | Approx. |
+|---|---|
+| Waveshare ESP32-S3-Touch-LCD-4.3B (the **B** version, with the 7–36 V terminal) | $35–45 |
+| OBD2 Y-splitter (1 male → 2 female) | $8–12 |
+| OBD2 16-pin male plug with open wires | $8–10 |
+| Inline mini blade fuse holder + 2 A fuses | $6–8 |
+| SanDisk High Endurance microSD 32 GB | $10–15 |
+| 5 V active buzzer | $5–7 |
+| SN65HVD230 CAN transceiver (for desk testing with the WROOM) | $7–10 |
+| CR1220 or CR2032 coin cell for the RTC socket (check the socket size) | $3 |
+| GPS: still being chosen. It must connect over I2C (see docs/hardware.md) | $15–45 |
