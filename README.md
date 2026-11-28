@@ -38,4 +38,4 @@ pio run -t upload             # flash over USB-C
 | 5 V active buzzer | $5–7 |
 | SN65HVD230 CAN transceiver (for desk testing with the WROOM) | $7–10 |
 | CR1220 or CR2032 coin cell for the RTC socket (check the socket size) | $3 |
-| GPS: still being chosen. It must connect over I2C (see docs/hardware.md) | $15–45 |
+| GPS: u-blox NEO-M8N module (with antenna socket) + SC16IS750 I2C-to-UART bridge board | ~$20 |

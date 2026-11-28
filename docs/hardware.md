@@ -25,4 +25,4 @@ The CAN termination switch on the board stays **off** in the truck, because the 
 
 ## Parts list
 
-See the README. GPS options are still being decided (it must connect over I2C).
+See the README. GPS: u-blox NEO-M8N (UART) through an SC16IS750 I2C-to-UART bridge on the 4.3B I2C terminal.

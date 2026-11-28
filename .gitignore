@@ -3,3 +3,7 @@
 __pycache__/
 *.pyc
 .DS_Store
+tools/mockups/build/
+tools/mockups/render
+tools/mockups/out/
+tools/mockups/lvgl

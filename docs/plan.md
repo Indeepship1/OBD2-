@@ -4,8 +4,8 @@ Each step is approved by the owner before it starts.
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Repo setup: firmware scaffold builds, docs, Pi prototype archived | **done** |
-| 2 | Page mockups at 800×480, rendered with LVGL: Vitals, Tow, Trail, Track, Diesel, Diag, vehicle picker, settings, day/night, alert | waiting for approval |
+| 1 | Repo setup: firmware scaffold builds, docs, Pi prototype archived | **done** (not yet pushed: repo access) |
+| 2 | Page mockups at 800×480, rendered with LVGL: Vitals, Tow, Trail, Track, Diesel, Diag, vehicle picker, settings, day/night, alert ([docs/mockups](mockups/)) | **ready for review** |
 | 3 | Display firmware with simulated data: finger-following swipe, alerts, night mode, vehicle picker | — |
 | 4 | Vehicle profiles: generic mode, 2020 Tacoma TRD Off-Road in full, other makes incl. diesel, each value marked verified/unverified | — |
 | 5 | Truck interface firmware: CAN + ISO-TP, polling scheduler, GPS, microSD trip log, power management. Desk-tested against `desk-truck/` | — |
@@ -48,3 +48,5 @@ Each step is approved by the owner before it starts.
 
 **Software**
 - Open-source libraries, preferring MIT/Apache: LVGL, ESP-IDF TWAI, isotp-c; OBDb as a data source.
+- Truck interface (from reviewing CANgauge-core, which has no license, so ideas only, no code): auto-detect 11-bit/29-bit addressing and 500/250 kbit/s, scan supported PIDs, read the VIN to suggest a profile, request up to 6 PIDs per message.
+- GPS hardware: u-blox NEO-M8N (UART) + SC16IS750 I2C-to-UART bridge.
