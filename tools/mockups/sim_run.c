@@ -8,6 +8,8 @@
 #include "lvgl.h"
 #include "app.h"
 #include "sim.h"
+#include "profiles.h"
+#include <math.h>
 
 static uint16_t fb[UI_W * UI_H];
 static lv_display_t *disp;
@@ -56,9 +58,18 @@ static void read_cb(lv_indev_t *i, lv_indev_data_t *data)
 
 static bool beeper_on; static int beeps;
 static void set_beeper(bool on) { if (on && !beeper_on) beeps++; beeper_on = on; }
-static int saved_make = -2, saved_night = -1;
-static void save_vehicle(int m) { saved_make = m; }
-static void save_night(int m) { saved_night = m; }
+static char saved_profile[48], saved_tire_now[24];
+static int saved_night = -1, saved_metric = -1;
+static void save_str(const char *k, const char *v)
+{
+    if (!strcmp(k, "profile")) snprintf(saved_profile, sizeof saved_profile, "%s", v);
+    if (!strcmp(k, "tire_now")) snprintf(saved_tire_now, sizeof saved_tire_now, "%s", v);
+}
+static void save_int(const char *k, int v)
+{
+    if (!strcmp(k, "night")) saved_night = v;
+    if (!strcmp(k, "metric")) saved_metric = v;
+}
 static void next_demo(void) { sim_next_scenario(now_ms); }
 
 /* advance fake time, feeding data every 100 ms like the firmware loop */
@@ -94,8 +105,118 @@ static void check(bool ok, const char *what)
     if (!ok) fails++;
 }
 
+/* find the nth label showing exactly `txt` on the active screen */
+static lv_obj_t *find_rec(lv_obj_t *o, const char *txt, int *nth)
+{
+    if (lv_obj_check_type(o, &lv_label_class) && strcmp(lv_label_get_text(o), txt) == 0) {
+        if ((*nth)-- == 0) return o;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        lv_obj_t *r = find_rec(lv_obj_get_child(o, i), txt, nth);
+        if (r) return r;
+    }
+    return NULL;
+}
+static lv_obj_t *prefix_rec(lv_obj_t *o, const char *pre)
+{
+    if (lv_obj_check_type(o, &lv_label_class) && strncmp(lv_label_get_text(o), pre, strlen(pre)) == 0) return o;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        lv_obj_t *r = prefix_rec(lv_obj_get_child(o, i), pre);
+        if (r) return r;
+    }
+    return NULL;
+}
+static lv_obj_t *prefix_on_screen(const char *pre) { return prefix_rec(lv_screen_active(), pre); }
+static lv_obj_t *find_text(const char *txt, int nth) { return find_rec(lv_screen_active(), txt, &nth); }
+static bool on_screen(const char *txt) { return find_text(txt, 0) != NULL; }
+
+/* tap the middle of the nth label with this text (scrolling it into view first) */
+static bool tap_text(const char *txt, int nth)
+{
+    lv_obj_t *l = find_text(txt, nth);
+    if (!l) { printf("  (no \"%s\" on screen)\n", txt); return false; }
+    lv_obj_scroll_to_view_recursive(l, LV_ANIM_OFF);
+    lv_area_t a; lv_obj_get_coords(l, &a);
+    tap((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
+    return true;
+}
+static void settings_row(const char *label) { tap_text(label, 0); }
+static void open_settings(void) { hold(400, 26, 1300); }
+static void back(void) { tap(60, 26); }
+
+static bool near(float a, float b, float tol) { return fabsf(a - b) <= tol; }
+
+/* expected rpm for the simulated Tacoma (matches sim.c) */
+static float tacoma_rpm(int gear, float mph, bool low, float slip)
+{
+    static const float g[] = { 3.600f, 2.090f, 1.488f, 1.000f, 0.687f, 0.580f };
+    return mph * 1056.f / ((float)M_PI * 30.61f) * 3.909f * g[gear - 1] * (low ? 2.566f : 1) * (1 + slip);
+}
+
+static void profile_checks(void)
+{
+    printf("profiles\n");
+    int n = prof_count(), bad = 0;
+    for (int i = 0; i < n; i++) {
+        const profile_t *p = prof_get(i);
+        for (int j = 0; j < i; j++) if (!strcmp(prof_get(j)->id, p->id)) { printf("  duplicate id %s\n", p->id); bad++; }
+        if (p->make < 0 || p->make >= prof_make_count()) { printf("  bad make %s\n", p->id); bad++; }
+        for (int g = 1; g < p->n_gears; g++) if (!(p->gears[g] < p->gears[g - 1])) { printf("  gears not descending %s\n", p->id); bad++; }
+        if (!(p->atf_warn < p->atf_crit && p->cool_warn < p->cool_crit && p->conv_warn < p->conv_crit)) { printf("  limits %s\n", p->id); bad++; }
+        if (p->diesel && !(p->egt_warn > 0 && p->egt_warn < p->egt_crit)) { printf("  diesel EGT limits %s\n", p->id); bad++; }
+        if (p->stock_tire && prof_tire_diameter(p->stock_tire) <= 0) { printf("  stock tire %s\n", p->id); bad++; }
+        if (strlen(p->chip) > 24 || strlen(p->note) > 56) { printf("  text too long %s\n", p->id); bad++; }
+        for (int x = 0; x < p->n_xpids; x++)
+            if (!p->xpids[x].tx[0] || !(p->xpids[x].min_ok < p->xpids[x].max_ok)) { printf("  xpid %s\n", p->id); bad++; }
+    }
+    check(bad == 0, "profile table is consistent");
+    for (int m = 0; m < prof_make_count(); m++) {
+        int c = 0;
+        for (int i = 0; i < n; i++) c += prof_get(i)->make == m;
+        if (c < 1 || c > 11) bad++;
+    }
+    check(bad == 0, "every make has 1-11 models (fits the chip list)");
+    check(prof_find("toyota-tacoma-3g") >= 0 && prof_generic(false) >= 0 && prof_generic(true) >= 0, "Tacoma and generic profiles exist");
+
+    check(prof_vin_year('L') == 2020 && prof_vin_year('A') == 2010 && prof_vin_year('Y') == 2030 &&
+          prof_vin_year('1') == 2031 && prof_vin_year('I') == 0, "VIN model-year letters");
+    prof_vin_t v = prof_from_vin("3TMCZ5AN0LM000001");
+    check(v.profile == prof_find("toyota-tacoma-3g") && v.year == 2020 && v.make == 0, "VIN 3TM...L -> 2020 Tacoma");
+    v = prof_from_vin("3TMCZ5AN0RM000001");
+    check(v.profile == -1 && v.make == 0 && v.year == 2024, "2024 Tacoma VIN -> Toyota, model not assumed (new generation)");
+    v = prof_from_vin("1FTFW1E50LFA00001");
+    check(v.make == 1 && v.profile == -1 && v.year == 2020, "Ford VIN -> make only");
+    v = prof_from_vin("1C6JJTAG0LL000001");
+    check(v.profile == prof_find("jeep-gladiator"), "Gladiator VIN is Jeep, not Ram");
+    v = prof_from_vin("bad");
+    check(v.make == -1 && v.profile == -1 && v.year == 0, "short VIN ignored");
+
+    check(near(prof_tire_diameter("285/70R17"), 32.71f, 0.01f) && near(prof_tire_diameter("LT265/70R17"), 31.61f, 0.01f) &&
+          near(prof_tire_diameter("35x12.50R17"), 35.f, 0.01f) && prof_tire_diameter("junk") == 0, "tire diameters");
+    bool sorted = true;
+    for (int i = 1; i < prof_tire_count(); i++)
+        if (prof_tire_diameter(prof_tire_name(i)) < prof_tire_diameter(prof_tire_name(i - 1))) sorted = false;
+    check(sorted && prof_tire_find("285/70R17") >= 0 && prof_tire_find("265/70R16") >= 0, "tire list sorted, has stock and owner sizes");
+
+    const profile_t *t = prof_get(prof_find("toyota-tacoma-3g"));
+    prof_gear_t g = prof_gear(t, tacoma_rpm(6, 65, false, 0.01f), 65, false);
+    check(g.gear == 6 && !g.low_range && g.sure, "gear: 65 mph in 6th");
+    g = prof_gear(t, tacoma_rpm(2, 25, false, 0.10f), 25, false);
+    check(g.gear == 2 && !g.low_range, "gear: 2nd with converter slip");
+    g = prof_gear(t, tacoma_rpm(1, 3, true, 0.05f), 3, false);
+    check(g.gear == 1 && g.low_range && g.sure, "gear: 4LO 1st detected");
+    float amb = tacoma_rpm(3, 30, false, 0.02f);   /* 4LO 6th has the same ratio as 4HI 3rd */
+    check(prof_gear(t, amb, 30, false).gear == 3 && prof_gear(t, amb, 30, true).gear == 6 &&
+          !prof_gear(t, amb, 30, true).sure, "gear: ambiguous ratio keeps the current range");
+    check(prof_gear(t, 2455, 65, false).gear == 0, "gear: no match -> unknown");
+    check(!prof_gear(t, 5000, 65, false).low_range, "gear: never 4LO at 65 mph");
+    check(!prof_has_gearing(prof_get(prof_find("ford-f150-13g"))), "Ford F-150: gear readout off (axle varies)");
+}
+
 int main(void)
 {
+    profile_checks();
+
     lv_init();
     lv_tick_set_cb(tick);
     disp = lv_display_create(UI_W, UI_H);
@@ -106,28 +227,48 @@ int main(void)
     lv_indev_set_type(ind, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(ind, read_cb);
 
-    app_platform_t pf = { save_vehicle, save_night, set_beeper, next_demo };
+    app_platform_t pf = { save_str, save_int, set_beeper, next_demo };
+    app_config_t cfg = { NULL, NULL, NULL, APP_NIGHT_OFF, false };   /* first boot, day theme */
     sim_set_scenario(SIM_HIGHWAY, 0);
-    app_init(&pf, -1, APP_NIGHT_OFF);   /* first boot, day theme */
+    app_init(&pf, &cfg);
     run(500);
 
     printf("first boot\n");
+    int tacoma = prof_find("toyota-tacoma-3g");
     check(app_screen() == APP_SCREEN_SETUP, "first boot opens vehicle setup");
-    shot("s3-01-first-boot-setup");
-    tap(500, 316);                       /* "Ford" chip */
-    run(200);
-    shot("s3-02-pick-ford");
-    tap(380, 316);                       /* back to "Toyota" */
-    tap(658, 159);                       /* USE THIS */
-    run(300);
+    check(app_picked_profile() == tacoma && on_screen("DETECTED FROM VIN"), "VIN suggests the 2020 Tacoma");
+    shot("s4-01-first-boot-vin");
+    tap_text("Ford", 0);
+    check(on_screen("F-150 2015+") && on_screen("ALL MAKES") && on_screen("FORD MODELS"), "tapping a make shows its models");
+    tap_text("Super Duty diesel", 0);
+    check(app_picked_profile() == prof_find("ford-superduty-diesel"), "picking a model");
+    shot("s4-02-ford-models");
+    tap_text("ALL MAKES", 0);
+    tap_text("Toyota", 0);
+    check(app_picked_profile() == tacoma, "back to Toyota picks the Tacoma");
+
+    printf("tires\n");
+    tap_text("TAP TO CHANGE", 0);
+    check(app_screen() == APP_SCREEN_TIRES && on_screen("265/70R16"), "tire screen opens with the stock size");
+    int steps = prof_tire_find("285/70R17") - prof_tire_find("265/70R16");
+    for (int i = 0; i < steps; i++) tap_text("+", 1);   /* "now" bigger */
+    check(on_screen("285/70R17"), "stepped to 285/70R17");
+    shot("s4-03-tires");
+    back();
+    check(app_screen() == APP_SCREEN_SETUP, "back returns to setup");
+    shot("s4-04-setup-with-tires");
+    tap_text("USE THIS", 0);
+    run(600);
     check(app_screen() == APP_SCREEN_DASH, "USE THIS opens the dashboard");
-    check(saved_make == 0, "Toyota saved");
-    shot("s3-03-vitals-live");
+    check(!strcmp(saved_profile, "toyota-tacoma-3g") && !strcmp(saved_tire_now, "285/70R17"), "profile and tire saved");
+    const ui_data_t *v = app_view();
+    check(near(v->true_mph, v->dash_mph * 32.71f / 30.61f, 0.3f), "true speed corrected for the tires");
+    check(v->gear == 6 && !v->low_range, "gear 6 worked out from rpm");
+    shot("s4-05-vitals");
 
     printf("swipe\n");
-    drag(620, 260, 180, 260, 320, "s3-04-mid-swipe");
+    drag(620, 260, 180, 260, 320, "s4-06-mid-swipe");
     check(app_current_page() == UI_PAGE_TOW, "swipe left goes Vitals -> Tow");
-    shot("s3-05-tow");
     drag(150, 260, 650, 260, 320, NULL);
     check(app_current_page() == UI_PAGE_VITALS, "swipe right goes back to Vitals");
     drag(620, 260, 480, 260, 300, NULL);
@@ -140,60 +281,84 @@ int main(void)
     printf("settings\n");
     tap(400, 26);
     check(app_screen() == APP_SCREEN_DASH, "a quick tap on the status bar does nothing");
-    hold(400, 26, 1300);
+    open_settings();
     check(app_screen() == APP_SCREEN_SETTINGS, "holding the status bar opens settings");
-    shot("s3-06-settings");
-    tap(400, 52 + 4 + 1 * 45 + 22);      /* tire row: toast */
-    shot("s3-07-toast");
-    tap(400, 52 + 4 + 8 * 45 + 22);      /* demo row: -> towing */
+    settings_row("Units");
+    check(saved_metric == 1 && on_screen("\xC2\xB0" "C \xC2\xB7 km/h \xC2\xB7 bar"), "units switch to metric");
+    shot("s4-07-settings-metric");
+    back();
+    run(800);
+    check(on_screen("\xC2\xB0" "C") && on_screen("km/h"), "dashboard shows metric");
+    shot("s4-08-vitals-metric");
+    open_settings();
+    settings_row("Units");
+    settings_row("Stay awake after shutoff");
+    shot("s4-09-toast");
+    settings_row("Demo data");                         /* -> towing */
     check(strcmp(sim_scenario_name(), "Towing up a grade") == 0, "demo row switches scenario");
-    tap(60, 26);                         /* back */
+    back();
     check(app_screen() == APP_SCREEN_DASH, "back arrow returns to dashboard");
-    drag(620, 260, 180, 260, 320, NULL); /* to Tow */
+    drag(620, 260, 180, 260, 320, NULL);               /* to Tow */
 
     printf("towing alert\n");
     int beeps0 = beeps;
     run(100 * 1000);
-    shot("s3-08-tow-warming");
+    shot("s4-10-tow-warming");
     run(80 * 1000);
-    shot("s3-09-tow-critical");
+    check(prefix_on_screen("TRANS 2") && prefix_on_screen("TRANS 2") != NULL, "red banner: trans temperature, Tacoma advice");
+    check(strstr(lv_label_get_text(prefix_on_screen("TRANS 2")), "USE S4") != NULL, "banner uses the profile's shift advice");
+    shot("s4-11-tow-critical");
     check(beeps - beeps0 >= 3, "critical alert beeps");
-    drag(400, 90, 400, 260, 250, NULL);  /* swipe the banner down */
-    shot("s3-10-snoozed");
+    drag(400, 90, 400, 260, 250, NULL);                /* swipe the banner down */
     int beeps1 = beeps;
     run(30 * 1000);
     check(beeps == beeps1, "snoozed alert stays quiet");
 
     printf("night\n");
-    hold(400, 26, 1300);
-    tap(400, 52 + 4 + 5 * 45 + 22);      /* night row: Off -> Auto (4:15 PM: still day) */
-    tap(400, 52 + 4 + 5 * 45 + 22);      /* Auto -> Always on */
+    open_settings();
+    settings_row("Night mode");                        /* Off -> Auto (4:15 PM: still day) */
+    settings_row("Night mode");                        /* Auto -> Always on */
     check(app_night_active() && saved_night == APP_NIGHT_ON, "night mode on and saved");
-    shot("s3-11-settings-night");
-    tap(60, 26);
-    shot("s3-12-tow-night");
+    back();
+    shot("s4-12-tow-night");
+    open_settings();
+    settings_row("Night mode");                        /* -> Off */
 
-    printf("diesel\n");
-    hold(400, 26, 1300);
-    tap(400, 52 + 4 + 8 * 45 + 22);      /* -> trail */
-    tap(400, 52 + 4 + 8 * 45 + 22);      /* -> diesel */
-    tap(400, 52 + 4 + 5 * 45 + 22);      /* night -> Off */
-    tap(60, 26);
-    run(2000);
-    for (int i = 0; i < 6; i++) drag(620, 260, 180, 260, 320, NULL);
-    drag(150, 260, 650, 260, 320, NULL);  /* Diag -> Diesel */
+    printf("trail\n");
+    settings_row("Demo data");                         /* -> trail */
+    back();
+    run(3000);
+    v = app_view();
+    check(v->low_range && (v->gear == 1 || v->gear == 2), "4LO detected from rpm on the trail");
+    drag(620, 260, 180, 260, 320, NULL);                /* Tow -> Trail */
+    check(app_current_page() == UI_PAGE_TRAIL, "on the Trail page");
+    shot("s4-13-trail-4lo");
+
+    printf("diesel truck\n");
+    open_settings();
+    settings_row("Demo data");                         /* -> diesel data */
+    settings_row("Vehicle");
+    check(app_screen() == APP_SCREEN_SETUP, "settings -> vehicle opens setup");
+    tap_text("Ford", 0);
+    tap_text("Super Duty diesel", 0);
+    tap_text("USE THIS", 0);
+    run(1500);
+    check(app_profile() == prof_find("ford-superduty-diesel") && !strcmp(saved_profile, "ford-superduty-diesel"), "switched to Super Duty diesel");
+    for (int i = 0; i < 6; i++) drag(620, 260, 180, 260, 320, NULL);   /* past the last page */
+    drag(150, 260, 650, 260, 320, NULL);               /* Diag -> Diesel, straight after */
     check(app_current_page() == UI_PAGE_DIESEL, "diesel profile adds the Diesel page");
-    shot("s3-13-diesel-live");
+    check(app_view()->gear == 0, "no gear readout without full gearing data");
+    shot("s4-14-diesel");
 
     printf("not synced\n");
-    hold(400, 26, 1300);
-    tap(400, 52 + 4 + 8 * 45 + 22);      /* -> not synced */
-    tap(60, 26);
+    open_settings();
+    settings_row("Demo data");                         /* -> not synced */
+    back();
     run(1500);
-    shot("s3-14-not-synced");
-    tap(400, 82);                        /* tap the notice to hide it */
+    shot("s4-15-not-synced");
+    tap(400, 82);                                      /* tap the notice to hide it */
     run(1000);
-    shot("s3-15-notice-closed");
+    check(!on_screen("\xC3\x97"), "notice closes on tap");
 
     printf("\n%s (%d failed)\n", fails ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", fails);
     return fails ? 1 : 0;

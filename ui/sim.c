@@ -4,7 +4,21 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TIRE_RATIO (32.71f / 30.61f)   /* 285/70R17 vs stock 265/70R16: dash reads low */
+/* The simulated truck is the owner's Tacoma: AC60E ratios, 3.909 axle, 2.566 low
+ * range, and the ECU's speed is based on the stock 265/70R16 (30.61"). */
+static const float GEARS[] = { 3.600f, 2.090f, 1.488f, 1.000f, 0.687f, 0.580f };
+#define FINAL 3.909f
+#define LOW   2.566f
+#define STOCK_IN 30.61f
+
+/* engine rpm for a gear at the ECU's speed, with a little converter slip */
+static float rpm_for(int gear, float ecu_mph, bool low, float slip)
+{
+    if (gear < 1 || gear > 6 || ecu_mph < 0.5f) return 700;
+    float wheel = ecu_mph * 1056.f / ((float)M_PI * STOCK_IN);
+    float r = wheel * FINAL * GEARS[gear - 1] * (low ? LOW : 1.f) * (1.f + slip);
+    return r < 700 ? 700 : r;
+}
 
 static sim_scenario_t scen;
 static uint32_t scen_start;
@@ -74,6 +88,7 @@ void sim_step(ui_data_t *d, uint32_t now_ms)
     d->dtc_count = 0; d->dtc_code = ""; d->dtc_desc = ""; d->dtc_note = "";
     d->stft_b1 = 1.6f + wob(t, 3, 1.2f); d->ltft_b1 = 2.3f;
     d->stft_b2 = -0.8f + wob(t, 3.4f, 1.2f); d->ltft_b2 = 1.6f;
+    d->vin = "3TMCZ5AN0LM000001";   /* sample VIN: 2020 Tacoma (serial is made up) */
     d->vin_masked = "3TMCZ5AN\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
     d->protocol = "Simulated";
     d->supported_pids = 42;
@@ -131,5 +146,7 @@ void sim_step(ui_data_t *d, uint32_t now_ms)
         break;
     default: break;
     }
-    d->true_mph = d->dash_mph * TIRE_RATIO;
+    d->true_mph = d->dash_mph;   /* app.c corrects for the tire size */
+    float slip = d->gear >= 5 ? 0.01f : 0.06f;
+    d->rpm = rpm_for(d->gear, d->dash_mph, d->low_range, slip);
 }

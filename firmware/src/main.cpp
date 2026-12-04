@@ -1,11 +1,12 @@
-// obd2-sensor main firmware - step 3: live display on simulated data.
+// obd2-sensor main firmware - steps 3-4: live display on simulated data,
+// with vehicle profiles (ui/profiles.c).
 //
 // Runs the touch UI (ui/app.c) on the Waveshare 4.3B with data from the
 // simulator (ui/sim.c). Step 5 swaps the simulator for the truck's CAN bus,
 // GPS and the microSD log.
 //
-// Serial commands (115200 baud): n = next demo scenario, r = forget the chosen
-// vehicle and reboot into setup, s = print status.
+// Serial commands (115200 baud): n = next demo scenario, r = clear saved
+// settings and reboot into vehicle setup, s = print status.
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
@@ -14,10 +15,11 @@
 #include "board.h"
 extern "C" {
 #include "app.h"
+#include "profiles.h"
 #include "sim.h"
 }
 
-static const char *FW_VERSION = "0.3.0-sim";
+static const char *FW_VERSION = "0.4.0-sim";
 
 static constexpr int DRAW_LINES = 48;   // partial render buffers: 800 x 48 px each, internal RAM
 static constexpr uint32_t DATA_MS = 100;
@@ -62,15 +64,16 @@ static void lvgl_start()
 }
 
 /* ------------------------------------------------------------ app hooks */
-static void save_vehicle(int make) { prefs.putInt("make", make); }
-static void save_night(int mode) { prefs.putInt("night", mode); }
+static void save_str(const char *key, const char *value) { prefs.putString(key, value); }
+static void save_int(const char *key, int value) { prefs.putInt(key, value); }
 static void set_beeper(bool on) { board_beeper(on); }
 static void next_demo() { sim_next_scenario(millis()); Serial.printf("demo: %s\n", sim_scenario_name()); }
 
 static void print_status()
 {
-    Serial.printf("obd2-sensor %s | demo: %s | page %d | heap %u internal, %u PSRAM | touch %s\n",
-                  FW_VERSION, sim_scenario_name(), (int)app_current_page(),
+    int p = app_profile();
+    Serial.printf("obd2-sensor %s | vehicle: %s | demo: %s | page %d | heap %u internal, %u PSRAM | touch %s\n",
+                  FW_VERSION, p >= 0 ? prof_get(p)->id : "(not set)", sim_scenario_name(), (int)app_current_page(),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                   board_touch_ok() ? "ok" : "MISSING");
@@ -87,13 +90,21 @@ void setup()
     if (!board_init()) Serial.println("board init failed: check the board model (needs the 4.3B)");
 
     prefs.begin("obd2", false);
-    int make = prefs.getInt("make", -1);
-    int night = prefs.getInt("night", APP_NIGHT_AUTO);
+    static String profile, tire_orig, tire_now;   // must outlive app_init
+    profile = prefs.getString("profile", "");
+    tire_orig = prefs.getString("tire_orig", "");
+    tire_now = prefs.getString("tire_now", "");
+    app_config_t cfg = {};
+    cfg.profile = profile.length() ? profile.c_str() : nullptr;
+    cfg.tire_orig = tire_orig.length() ? tire_orig.c_str() : nullptr;
+    cfg.tire_now = tire_now.length() ? tire_now.c_str() : nullptr;
+    cfg.night_mode = prefs.getInt("night", APP_NIGHT_AUTO);
+    cfg.metric = prefs.getInt("metric", 0) != 0;
 
     lvgl_start();
-    static const app_platform_t pf = { save_vehicle, save_night, set_beeper, next_demo };
+    static const app_platform_t pf = { save_str, save_int, set_beeper, next_demo };
     sim_set_scenario(SIM_HIGHWAY, millis());
-    app_init(&pf, make, night);
+    app_init(&pf, &cfg);
     print_status();
 }
 
@@ -113,7 +124,7 @@ void loop()
     while (Serial.available()) {
         switch (Serial.read()) {
         case 'n': next_demo(); break;
-        case 'r': prefs.remove("make"); Serial.println("vehicle cleared, rebooting"); delay(100); ESP.restart(); break;
+        case 'r': prefs.clear(); Serial.println("settings cleared, rebooting"); delay(100); ESP.restart(); break;
         case 's': print_status(); break;
         default: break;
         }

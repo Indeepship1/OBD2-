@@ -12,7 +12,7 @@ LVGL_SRC := $(shell find $(LVGL_DIR)/src -name '*.c')
 COMMON   := $(UI_DIR)/ui.c $(wildcard $(UI_DIR)/fonts/*.c)
 LVGL_OBJ := $(patsubst $(LVGL_DIR)/%.c,build/lvgl/%.o,$(LVGL_SRC))
 OBJ      := $(patsubst %.c,build/%.o,$(notdir main.c $(COMMON))) $(LVGL_OBJ)
-SIM_OBJ  := $(patsubst %.c,build/%.o,$(notdir sim_run.c $(UI_DIR)/app.c $(UI_DIR)/sim.c $(COMMON))) $(LVGL_OBJ)
+SIM_OBJ  := $(patsubst %.c,build/%.o,$(notdir sim_run.c $(UI_DIR)/app.c $(UI_DIR)/sim.c $(UI_DIR)/profiles.c $(COMMON))) $(LVGL_OBJ)
 
 vpath %.c . $(UI_DIR) $(UI_DIR)/fonts
 
@@ -36,7 +36,7 @@ build/lvgl/%.o: $(LVGL_DIR)/%.c lv_conf.h
 	@mkdir -p $(dir $@)
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-build/%.o: %.c lv_conf.h $(UI_DIR)/ui.h $(UI_DIR)/app.h $(UI_DIR)/sim.h
+build/%.o: %.c lv_conf.h $(UI_DIR)/ui.h $(UI_DIR)/app.h $(UI_DIR)/sim.h $(UI_DIR)/profiles.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Wall -c $< -o $@
 

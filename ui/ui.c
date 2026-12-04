@@ -39,9 +39,35 @@ void ui_theme_set_night(bool night)
     }
 }
 
-ui_level_t ui_level_atf(float f)     { return f >= 245 ? UI_LEVEL_CRIT : f >= 220 ? UI_LEVEL_WARN : UI_LEVEL_OK; }
-ui_level_t ui_level_coolant(float f) { return f >= 230 ? UI_LEVEL_CRIT : f >= 220 ? UI_LEVEL_WARN : UI_LEVEL_OK; }
+/* defaults until a vehicle profile sets its own (2020 Tacoma) */
+static ui_limits_t LIM = { 220, 245, 230, 255, 220, 230, 1150, 1250 };
+void ui_set_limits(const ui_limits_t *l) { if (l) LIM = *l; }
+
+static ui_level_t level2(float v, float warn, float crit)
+{
+    if (isnan(v)) return UI_LEVEL_OK;
+    if (crit > 0 && v >= crit) return UI_LEVEL_CRIT;
+    if (warn > 0 && v >= warn) return UI_LEVEL_WARN;
+    return UI_LEVEL_OK;
+}
+ui_level_t ui_level_atf(float f)     { return level2(f, LIM.atf_warn, LIM.atf_crit); }
+ui_level_t ui_level_conv(float f)    { return level2(f, LIM.conv_warn, LIM.conv_crit); }
+ui_level_t ui_level_coolant(float f) { return level2(f, LIM.cool_warn, LIM.cool_crit); }
+ui_level_t ui_level_egt(float f)     { return level2(f, LIM.egt_warn, LIM.egt_crit); }
 ui_level_t ui_level_battery(float v) { return v <= 11.8f ? UI_LEVEL_CRIT : (v <= 12.2f || v >= 15.0f) ? UI_LEVEL_WARN : UI_LEVEL_OK; }
+
+/* ------------------------------------------------------------------ units */
+static bool M;   /* metric, set by each builder from its data */
+float       ui_temp(float f, bool metric)  { return metric && !isnan(f) ? (f - 32.f) * 5.f / 9.f : f; }
+const char *ui_temp_unit(bool metric)      { return metric ? "\xC2\xB0" "C" : "\xC2\xB0" "F"; }
+#define UT       ui_temp_unit(M)
+#define T(f)     ui_temp((f), M)
+#define SPD(v)   (M ? (v) * 1.609344f : (v))
+#define US       (M ? "km/h" : "mph")
+#define DIST(v)  (M ? (v) * 1.609344f : (v))
+#define UD       (M ? "km" : "mi")
+#define ELEV(v)  (M ? (v) * 0.3048f : (v))
+#define UE       (M ? "m" : "ft")
 
 static lv_color_t level_color(ui_level_t l) { return l == UI_LEVEL_CRIT ? P.crit : l == UI_LEVEL_WARN ? P.warn : P.value; }
 
@@ -305,20 +331,21 @@ lv_obj_t *ui_status_bar_ex(lv_obj_t *parent, const char *title, int idx, int cou
 static void page_vitals(lv_obj_t *pg, const ui_data_t *d)
 {
     char b[32];
-    fmt_f(b, sizeof b, d->atf_pan_f, 0);
-    tile(pg, 12, 0, 382, 262, "TRANS FLUID", b, "\xC2\xB0" "F", T_BIG, ui_level_atf(d->atf_pan_f));
-    fmt_f(b, sizeof b, d->coolant_f, 0);
-    tile(pg, 406, 0, 382, 262, "COOLANT", b, "\xC2\xB0" "F", T_BIG, ui_level_coolant(d->coolant_f));
+    fmt_f(b, sizeof b, T(d->atf_pan_f), 0);
+    tile(pg, 12, 0, 382, 262, "TRANS FLUID", b, UT, T_BIG, ui_level_atf(d->atf_pan_f));
+    fmt_f(b, sizeof b, T(d->coolant_f), 0);
+    tile(pg, 406, 0, 382, 262, "COOLANT", b, UT, T_BIG, ui_level_coolant(d->coolant_f));
 
     fmt_f(b, sizeof b, d->battery_v, 1);
     tile(pg, 12, 274, 250, 142, "BATTERY", b, "V", T_MED, ui_level_battery(d->battery_v));
     if (d->gear) snprintf(b, sizeof b, "%d", d->gear);
     else snprintf(b, sizeof b, "\xE2\x80\x94");   /* em dash: converter slipping / unknown */
     tile(pg, 275, 274, 250, 142, "GEAR", b, "", T_MED, UI_LEVEL_OK);
-    fmt_f(b, sizeof b, d->true_mph, 0);
-    lv_obj_t *sp = tile(pg, 538, 274, 250, 142, "TRUE SPEED", b, "mph", T_MED, UI_LEVEL_OK);
-    char f[32]; snprintf(f, sizeof f, "dash %d", (int)lroundf(d->dash_mph));
-    foot(sp, f);
+    fmt_f(b, sizeof b, SPD(d->true_mph), 0);
+    lv_obj_t *sp = tile(pg, 538, 274, 250, 142, "TRUE SPEED", b, US, T_MED, UI_LEVEL_OK);
+    char f[32]; snprintf(f, sizeof f, "dash %d", (int)lroundf(SPD(d->dash_mph)));
+    lv_obj_t *fl = text(sp, &font_label, P.dim, f);   /* under the caption: room for 3 digits */
+    lv_obj_set_pos(fl, 18, 40);
 }
 
 static void page_tow(lv_obj_t *pg, const ui_data_t *d)
@@ -330,18 +357,18 @@ static void page_tow(lv_obj_t *pg, const ui_data_t *d)
     bool live = d->hist_atf && d->hist_conv && d->hist_cool;
     int n = live ? d->hist_len : 20;
     struct { const char *lbl; float v; const int16_t *h; int warn; ui_level_t l; } t[3] = {
-        { "ATF PAN",       d->atf_pan_f,  live ? d->hist_atf : atf,   220, ui_level_atf(d->atf_pan_f) },
-        { "ATF CONVERTER", d->atf_conv_f, live ? d->hist_conv : conv, 230, d->atf_conv_f >= 255 ? UI_LEVEL_CRIT : d->atf_conv_f >= 230 ? UI_LEVEL_WARN : UI_LEVEL_OK },
-        { "COOLANT",       d->coolant_f,  live ? d->hist_cool : cool, 220, ui_level_coolant(d->coolant_f) },
+        { "ATF PAN",       d->atf_pan_f,  live ? d->hist_atf : atf,   (int)LIM.atf_warn, ui_level_atf(d->atf_pan_f) },
+        { "ATF CONVERTER", d->atf_conv_f, live ? d->hist_conv : conv, (int)LIM.conv_warn, ui_level_conv(d->atf_conv_f) },
+        { "COOLANT",       d->coolant_f,  live ? d->hist_cool : cool, (int)LIM.cool_warn, ui_level_coolant(d->coolant_f) },
     };
     for (int i = 0; i < 3; i++) {
         int x = 12 + i * 263;
         lv_obj_t *tl = box(pg, x, 0, 250, 290);
         caption(tl, t[i].lbl);
-        fmt_f(b, sizeof b, t[i].v, 0);
+        fmt_f(b, sizeof b, T(t[i].v), 0);
         lv_obj_t *v = text(tl, &font_value, level_color(t[i].l), b);
         lv_obj_set_pos(v, 16, 40);
-        lv_obj_t *u = text(tl, &font_mid, P.dim, "\xC2\xB0" "F");
+        lv_obj_t *u = text(tl, &font_mid, P.dim, UT);
         lv_obj_align_to(u, v, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -8);
         if (n >= 2) sparkline(tl, 16, 140, 214, 110, t[i].h, n, 150, 260, t[i].warn);
         lv_obj_t *span = text(tl, &font_label, P.dim, "last 10 min");
@@ -350,8 +377,8 @@ static void page_tow(lv_obj_t *pg, const ui_data_t *d)
     }
     fmt_f(b, sizeof b, d->load_pct, 0);
     tile(pg, 12, 302, 250, 114, "ENGINE LOAD", b, "%", T_MED, d->load_pct >= 90 ? UI_LEVEL_WARN : UI_LEVEL_OK);
-    fmt_f(b, sizeof b, d->iat_f, 0);
-    tile(pg, 275, 302, 250, 114, "INTAKE AIR", b, "\xC2\xB0" "F", T_MED, d->iat_f >= 140 ? UI_LEVEL_WARN : UI_LEVEL_OK);
+    fmt_f(b, sizeof b, T(d->iat_f), 0);
+    tile(pg, 275, 302, 250, 114, "INTAKE AIR", b, UT, T_MED, d->iat_f >= 140 ? UI_LEVEL_WARN : UI_LEVEL_OK);
     snprintf(b, sizeof b, "%d", d->gear);
     tile(pg, 538, 302, 250, 114, "GEAR", d->gear ? b : "\xE2\x80\x94", "", T_MED, UI_LEVEL_OK);
 }
@@ -365,8 +392,8 @@ static const char *compass_word(float deg)
 static void page_trail(lv_obj_t *pg, const ui_data_t *d)
 {
     char b[32];
-    fmt_f(b, sizeof b, d->elevation_ft, 0);
-    lv_obj_t *el = tile(pg, 12, 0, 382, 262, "ELEVATION \xC2\xB7 FT", b, "", T_BIG, UI_LEVEL_OK);
+    fmt_f(b, sizeof b, ELEV(d->elevation_ft), 0);
+    lv_obj_t *el = tile(pg, 12, 0, 382, 262, M ? "ELEVATION \xC2\xB7 M" : "ELEVATION \xC2\xB7 FT", b, "", T_BIG, UI_LEVEL_OK);
     foot(el, "GPS");
 
     /* heading: word + degrees + compass ring with needle */
@@ -405,14 +432,14 @@ static void page_trail(lv_obj_t *pg, const ui_data_t *d)
     lv_obj_set_style_bg_opa(hub, LV_OPA_COVER, 0);
 
     const int w4 = 185;
-    fmt_f(b, sizeof b, d->atf_pan_f, 0);
-    tile(pg, 12, 274, w4, 142, "TRANS", b, "\xC2\xB0" "F", T_MED, ui_level_atf(d->atf_pan_f));
-    fmt_f(b, sizeof b, d->coolant_f, 0);
-    tile(pg, 12 + (w4 + 12), 274, w4, 142, "COOLANT", b, "\xC2\xB0" "F", T_MED, ui_level_coolant(d->coolant_f));
+    fmt_f(b, sizeof b, T(d->atf_pan_f), 0);
+    tile(pg, 12, 274, w4, 142, "TRANS", b, UT, T_MED, ui_level_atf(d->atf_pan_f));
+    fmt_f(b, sizeof b, T(d->coolant_f), 0);
+    tile(pg, 12 + (w4 + 12), 274, w4, 142, "COOLANT", b, UT, T_MED, ui_level_coolant(d->coolant_f));
     fmt_f(b, sizeof b, d->battery_v, 1);
     tile(pg, 12 + 2 * (w4 + 12), 274, w4, 142, "BATTERY", b, "V", T_MED, ui_level_battery(d->battery_v));
-    fmt_f(b, sizeof b, d->true_mph, 0);
-    tile(pg, 12 + 3 * (w4 + 12), 274, w4 + 1, 142, "SPEED", b, "mph", T_MED, UI_LEVEL_OK);
+    fmt_f(b, sizeof b, SPD(d->true_mph), 0);
+    tile(pg, 12 + 3 * (w4 + 12), 274, w4 + 1, 142, "SPEED", b, US, T_MED, UI_LEVEL_OK);
 }
 
 static void page_track(lv_obj_t *pg, const ui_data_t *d)
@@ -457,33 +484,33 @@ static void page_track(lv_obj_t *pg, const ui_data_t *d)
     lv_obj_align(sb, LV_ALIGN_BOTTOM_RIGHT, -16, -20);
     lv_obj_set_style_bg_color(sb, P.dim, 0);
     lv_obj_set_style_bg_opa(sb, LV_OPA_COVER, 0);
-    lv_obj_t *sl = text(map, &font_label, P.dim, "2 mi");
+    lv_obj_t *sl = text(map, &font_label, P.dim, M ? "3 km" : "2 mi");
     lv_obj_align_to(sl, sb, LV_ALIGN_OUT_TOP_MID, 0, -4);
 
-    fmt_f(b, sizeof b, d->trip_mi, 1);
-    tile(pg, 544, 0, 244, 130, "DISTANCE", b, "mi", T_MED, UI_LEVEL_OK);
+    fmt_f(b, sizeof b, DIST(d->trip_mi), 1);
+    tile(pg, 544, 0, 244, 130, "DISTANCE", b, UD, T_MED, UI_LEVEL_OK);
     tile(pg, 544, 142, 244, 130, "MOVING TIME", d->moving_time, "", T_MED, UI_LEVEL_OK);
-    fmt_f(b, sizeof b, d->max_elev_ft, 0);
-    tile(pg, 544, 284, 244, 132, "HIGHEST", b, "ft", T_MED, UI_LEVEL_OK);
+    fmt_f(b, sizeof b, ELEV(d->max_elev_ft), 0);
+    tile(pg, 544, 284, 244, 132, "HIGHEST", b, UE, T_MED, UI_LEVEL_OK);
 }
 
 static void page_diesel(lv_obj_t *pg, const ui_data_t *d)
 {
     char b[32];
-    fmt_f(b, sizeof b, d->egt_f, 0);
-    tile(pg, 12, 0, 250, 230, "EXHAUST TEMP", b, "\xC2\xB0" "F", T_MED, d->egt_f >= 1250 ? UI_LEVEL_CRIT : d->egt_f >= 1150 ? UI_LEVEL_WARN : UI_LEVEL_OK);
-    fmt_f(b, sizeof b, d->boost_psi, 0);
-    tile(pg, 275, 0, 250, 230, "BOOST", b, "psi", T_MED, UI_LEVEL_OK);
-    fmt_f(b, sizeof b, d->rail_kpsi, 1);
-    tile(pg, 538, 0, 250, 230, "FUEL RAIL", b, "k psi", T_MED, UI_LEVEL_OK);
+    fmt_f(b, sizeof b, T(d->egt_f), 0);
+    tile(pg, 12, 0, 250, 230, "EXHAUST TEMP", b, UT, T_MED, ui_level_egt(d->egt_f));
+    fmt_f(b, sizeof b, M ? d->boost_psi * 0.0689476f : d->boost_psi, M ? 2 : 0);
+    tile(pg, 275, 0, 250, 230, "BOOST", b, M ? "bar" : "psi", T_MED, UI_LEVEL_OK);
+    fmt_f(b, sizeof b, M ? d->rail_kpsi * 6.894757f : d->rail_kpsi, M ? 0 : 1);
+    tile(pg, 538, 0, 250, 230, "FUEL RAIL", b, M ? "MPa" : "k psi", T_MED, UI_LEVEL_OK);
 
     lv_obj_t *dpf = tile(pg, 12, 242, 250, 174, "DPF SOOT", (fmt_f(b, sizeof b, d->dpf_soot_pct, 0), b), "%", T_MED, d->dpf_soot_pct >= 85 ? UI_LEVEL_WARN : UI_LEVEL_OK);
     hbar(dpf, 16, 52, 218, (int)d->dpf_soot_pct, P.dim);
     foot(dpf, d->regen_active ? "REGEN ACTIVE" : "no regen");
     lv_obj_t *def = tile(pg, 275, 242, 250, 174, "DEF LEVEL", (fmt_f(b, sizeof b, d->def_pct, 0), b), "%", T_MED, d->def_pct <= 10 ? UI_LEVEL_WARN : UI_LEVEL_OK);
     hbar(def, 16, 52, 218, (int)d->def_pct, P.dim);
-    fmt_f(b, sizeof b, d->coolant_f, 0);
-    tile(pg, 538, 242, 250, 174, "COOLANT", b, "\xC2\xB0" "F", T_MED, ui_level_coolant(d->coolant_f));
+    fmt_f(b, sizeof b, T(d->coolant_f), 0);
+    tile(pg, 538, 242, 250, 174, "COOLANT", b, UT, T_MED, ui_level_coolant(d->coolant_f));
 }
 
 static lv_obj_t *trim_cell(lv_obj_t *parent, float v, int x, int y, bool is_long)
@@ -539,6 +566,7 @@ static void page_diag(lv_obj_t *pg, const ui_data_t *d)
 
 lv_obj_t *ui_page(lv_obj_t *parent, ui_page_t page, const ui_data_t *d)
 {
+    M = d->metric;
     lv_obj_t *pg = page_root(parent);
     switch (page) {
     case UI_PAGE_VITALS: page_vitals(pg, d); break;
@@ -608,24 +636,39 @@ static lv_obj_t *chip(lv_obj_t *parent, const char *s, bool selected)
     return c;
 }
 
-static const char *MAKES[] = { "Toyota", "Ford", "Chevy / GMC", "Ram", "Jeep", "Nissan", "Generic OBD-II" };
-int         ui_make_count(void) { return (int)(sizeof MAKES / sizeof *MAKES); }
-const char *ui_make_name(int i) { return i >= 0 && i < ui_make_count() ? MAKES[i] : ""; }
+/* speedometer error from tire sizes: + means the dash reads low */
+static float tire_err_pct(const ui_data_t *d)
+{
+    if (d->tire_orig_in <= 0 || d->tire_now_in <= 0) return 0;
+    return (1.f - d->tire_orig_in / d->tire_now_in) * 100.f;   /* how far below true speed the dash is */
+}
+
+static void tire_err_text(char *b, size_t n, float e)
+{
+    if (fabsf(e) < 0.5f) snprintf(b, n, "Speed matches the dash");
+    else snprintf(b, n, "Dash reads %.1f%% %s", (double)fabsf(e), e > 0 ? "low" : "high");
+}
 
 lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d)
 {
+    M = d->metric;
     lv_obj_t *pg = page_root(parent);
-    int mk = d->setup_make >= 0 && d->setup_make < ui_make_count() ? d->setup_make : 0;
 
     lv_obj_t *card = box(pg, 12, 0, 776, 178);
-    /* Toyota: the VIN match (the owner's truck). Others: generic until step 4 profiles. */
-    caption(card, mk == 0 ? "DETECTED FROM VIN" : "SELECTED");
-    lv_obj_t *name = text(card, &font_value, P.value, mk == 0 ? "Toyota Tacoma" : MAKES[mk]);
-    lv_obj_set_pos(name, 16, 44);
-    lv_obj_t *sub = text(card, &font_small, P.dim, mk == 0
-        ? "2020 \xC2\xB7 3.5L V6 \xC2\xB7 6-speed automatic \xC2\xB7 4x4"
-        : "Standard OBD-II data (profiles: step 4)");
-    lv_obj_set_pos(sub, 18, 122);
+    caption(card, d->setup_caption ? d->setup_caption : "SELECTED");
+    const char *nm = d->setup_name ? d->setup_name : "";
+    lv_obj_t *name = text(card, strlen(nm) > 14 ? &font_mid : &font_value, P.value, nm);
+    lv_obj_set_pos(name, 16, strlen(nm) > 14 ? 64 : 44);
+    lv_obj_t *sub = text(card, &font_small, P.dim, d->setup_sub ? d->setup_sub : "");
+    lv_obj_set_width(sub, 500);
+    lv_label_set_long_mode(sub, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(sub, 18, 116);
+    if (d->setup_note && *d->setup_note) {
+        lv_obj_t *nt = text(card, &font_label, P.dim, d->setup_note);
+        lv_obj_set_width(nt, 500);
+        lv_label_set_long_mode(nt, LV_LABEL_LONG_DOT);
+        lv_obj_set_pos(nt, 18, 146);
+    }
     lv_obj_t *btn = plain(card);
     lv_obj_set_size(btn, 220, 64);
     lv_obj_align(btn, LV_ALIGN_RIGHT_MID, -20, 18);
@@ -635,15 +678,19 @@ lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d)
     lv_obj_t *bl = text(btn, &font_small, P.bg, "USE THIS");
     lv_obj_set_style_text_letter_space(bl, 2, 0);
     lv_obj_center(bl);
-    on_tap(btn, UI_ACT_USE_VEHICLE, mk);
+    on_tap(btn, UI_ACT_USE_VEHICLE, 0);
 
+    char b[64];
+    float e = tire_err_pct(d);
     lv_obj_t *tire = box(pg, 12, 190, 300, 226);
     caption(tire, "TIRE SIZE");
-    lv_obj_t *ts = text(tire, &font_mid, P.value, "285/70R17");
+    lv_obj_t *ts = text(tire, &font_mid, P.value, d->tire_now ? d->tire_now : "--");
     lv_obj_set_pos(ts, 16, 52);
-    lv_obj_t *td = text(tire, &font_small, P.dim, "32.7\" tall (stock 30.6\")");
+    snprintf(b, sizeof b, "%.1f\" tall (stock %.1f\")", (double)d->tire_now_in, (double)d->tire_orig_in);
+    lv_obj_t *td = text(tire, &font_small, P.dim, b);
     lv_obj_set_pos(td, 18, 98);
-    lv_obj_t *tw = text(tire, &font_small, P.warn, "Dash reads 6.4% low");
+    tire_err_text(b, sizeof b, e);
+    lv_obj_t *tw = text(tire, &font_small, fabsf(e) >= 2.f ? P.warn : P.dim, b);
     lv_obj_set_pos(tw, 18, 132);
     lv_obj_t *tc = text(tire, &font_label, P.dim, "TAP TO CHANGE");
     lv_obj_set_style_text_letter_space(tc, 2, 0);
@@ -651,29 +698,97 @@ lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d)
     on_tap(tire, UI_ACT_EDIT_TIRE, 0);
 
     lv_obj_t *other = box(pg, 324, 190, 464, 226);
-    caption(other, "OR CHOOSE A DIFFERENT VEHICLE");
+    caption(other, d->chips_caption ? d->chips_caption : "OR CHOOSE A DIFFERENT VEHICLE");
+    if (d->chips_back) {   /* back to the list of makes */
+        lv_obj_t *hit = plain(other);
+        lv_obj_set_size(hit, 170, 48);
+        lv_obj_align(hit, LV_ALIGN_TOP_RIGHT, 0, 0);
+        on_tap(hit, UI_ACT_PICK_CHIP, 255);
+        lv_obj_t *al = text(other, &font_label, P.text, "ALL MAKES");
+        lv_obj_set_style_text_letter_space(al, 2, 0);
+        lv_obj_align(al, LV_ALIGN_TOP_RIGHT, -16, 14);
+    }
     lv_obj_t *grid = plain(other);
     lv_obj_set_size(grid, 432, 164);
     lv_obj_set_pos(grid, 16, 52);
+    lv_obj_add_flag(grid, LV_OBJ_FLAG_SCROLLABLE);     /* long model lists scroll */
+    lv_obj_set_scroll_dir(grid, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_column(grid, 10, 0);
     lv_obj_set_style_pad_row(grid, 12, 0);
-    for (int i = 0; i < ui_make_count(); i++) on_tap(chip(grid, MAKES[i], i == mk), UI_ACT_PICK_MAKE, i);
+    for (int i = 0; i < d->n_chips && d->chips; i++)
+        on_tap(chip(grid, d->chips[i], i == d->chip_sel), UI_ACT_PICK_CHIP, i);
+    return pg;
+}
+
+static lv_obj_t *step_btn(lv_obj_t *parent, int x, int y, const char *s, int arg)
+{
+    lv_obj_t *b = plain(parent);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_set_size(b, 160, 72);
+    lv_obj_set_style_radius(b, 12, 0);
+    lv_obj_set_style_border_width(b, 2, 0);
+    lv_obj_set_style_border_color(b, P.line, 0);
+    lv_obj_set_style_bg_color(b, P.bg, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_t *l = text(b, &font_value, P.text, s);
+    lv_obj_center(l);
+    on_tap(b, UI_ACT_TIRE_STEP, arg);
+    return b;
+}
+
+lv_obj_t *ui_tires(lv_obj_t *parent, const ui_data_t *d)
+{
+    M = d->metric;
+    lv_obj_t *pg = page_root(parent);
+    char b[96];
+    struct { const char *cap, *hint, *size; float in; int arg; } c[2] = {
+        { "ORIGINAL SIZE", "door sticker", d->tire_orig, d->tire_orig_in, 0 },
+        { "ON THE TRUCK NOW", "",          d->tire_now,  d->tire_now_in,  2 },
+    };
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *k = box(pg, 12 + i * 394, 0, 382, 300);
+        caption(k, c[i].cap);
+        if (*c[i].hint) foot(k, c[i].hint);
+        lv_obj_t *sz = text(k, &font_value, P.value, c[i].size ? c[i].size : "--");
+        lv_obj_set_pos(sz, 16, 48);
+        snprintf(b, sizeof b, "%.1f\" tall", (double)c[i].in);
+        lv_obj_t *dl = text(k, &font_small, P.dim, b);
+        lv_obj_set_pos(dl, 18, 122);
+        step_btn(k, 16, 204, "\xE2\x80\x93", c[i].arg);       /* smaller */
+        step_btn(k, 202, 204, "+", c[i].arg + 1);             /* bigger */
+    }
+    float e = tire_err_pct(d);
+    lv_obj_t *r = box(pg, 12, 312, 776, 104);
+    caption(r, "SPEEDOMETER");
+    if (fabsf(e) < 0.5f) snprintf(b, sizeof b, "Matches the dash");
+    else {
+        float dash = M ? 100.f : 65.f;
+        snprintf(b, sizeof b, "Dash reads %.1f%% %s \xC2\xB7 %d on the dash = %d %s", (double)fabsf(e),
+                 e > 0 ? "low" : "high", (int)dash, (int)lroundf(dash * d->tire_now_in / d->tire_orig_in), US);
+    }
+    lv_obj_t *rl = text(r, &font_mid, fabsf(e) >= 2.f ? P.warn : P.value, b);
+    lv_obj_set_pos(rl, 16, 50);
     return pg;
 }
 
 lv_obj_t *ui_settings(lv_obj_t *parent, const ui_data_t *d)
 {
+    M = d->metric;
     lv_obj_t *pg = page_root(parent);
     lv_obj_t *list = box(pg, 12, 0, 776, 416);
     char sync[64];
     snprintf(sync, sizeof sync, "last sync %d days ago \xC2\xB7 29.1 GB free", d->days_since_sync);
     char veh[64];
     snprintf(veh, sizeof veh, "%s", d->vehicle_name && *d->vehicle_name ? d->vehicle_name : "Not set");
+    char tires[48];
+    if (d->tire_now) snprintf(tires, sizeof tires, "%s \xC2\xB7 %.1f\"", d->tire_now, (double)d->tire_now_in);
+    else snprintf(tires, sizeof tires, "Not set");
     const char *rows[UI_ROW_COUNT][2] = {
         [UI_ROW_VEHICLE]    = { "Vehicle",               veh },
-        [UI_ROW_TIRES]      = { "Tire size",             "285/70R17 \xC2\xB7 32.7\"" },
-        [UI_ROW_UNITS]      = { "Units",                 "\xC2\xB0" "F \xC2\xB7 mph \xC2\xB7 psi" },
+        [UI_ROW_TIRES]      = { "Tire size",             tires },
+        [UI_ROW_UNITS]      = { "Units",                 M ? "\xC2\xB0" "C \xC2\xB7 km/h \xC2\xB7 bar" : "\xC2\xB0" "F \xC2\xB7 mph \xC2\xB7 psi" },
         [UI_ROW_STAY_AWAKE] = { "Stay awake after shutoff", "10 min" },
         [UI_ROW_LOW_BATT]   = { "Low-battery cutoff",    "12.2 V" },
         [UI_ROW_NIGHT]      = { "Night mode",            d->night_mode_text ? d->night_mode_text : "Auto \xC2\xB7 7 PM \xE2\x80\x93 7 AM" },

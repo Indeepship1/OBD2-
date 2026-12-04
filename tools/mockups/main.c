@@ -115,6 +115,12 @@ int main(void)
         .vin_masked = "3TMCZ5AN\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2", .protocol = "CAN 11-bit 500k", .supported_pids = 42,
     };
     d.route = route; d.route_len = make_route();
+    static const char *const makes[] = { "Toyota", "Ford", "Chevy / GMC", "Ram", "Jeep", "Nissan", "Generic OBD-II" };
+    d.setup_caption = "DETECTED FROM VIN"; d.setup_name = "Toyota Tacoma";
+    d.setup_sub = "2020 \xC2\xB7 3.5L V6 \xC2\xB7 6-speed automatic \xC2\xB7 4x4";
+    d.chips = makes; d.n_chips = 7; d.chip_sel = 0;
+    d.tire_orig = "265/70R16"; d.tire_orig_in = 30.61f;
+    d.tire_now = "285/70R17"; d.tire_now_in = 32.71f;
 
     /* 1-6: every page, highway cruise */
     page_scene("01-vitals", UI_PAGE_VITALS, &d);
