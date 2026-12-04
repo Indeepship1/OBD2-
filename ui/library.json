@@ -1,0 +1,12 @@
+{
+  "name": "obd2-ui",
+  "version": "0.3.0",
+  "description": "obd2-sensor screens, app logic and simulator (plain LVGL 9, shared by the firmware and the desktop tools)",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": ".",
+    "includeDir": ".",
+    "srcFilter": ["+<*.c>", "+<fonts/*.c>"]
+  }
+}

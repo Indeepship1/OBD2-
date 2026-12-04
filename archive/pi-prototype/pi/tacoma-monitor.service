@@ -1,0 +1,16 @@
+# OBD reader + display server. Install: see pi/setup.sh
+[Unit]
+Description=Tacoma Monitor OBD service
+After=bluetooth.target network.target
+Wants=bluetooth.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/tacoma-monitor/backend
+# Change --obd to /dev/ttyUSB0 for a USB adapter, or drop it to auto-detect.
+ExecStart=/home/pi/tacoma-monitor/.venv/bin/python server.py --obd /dev/rfcomm0
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
