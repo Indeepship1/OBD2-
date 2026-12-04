@@ -4,17 +4,30 @@ A low-cost OBD-II monitor for trucks, built on an ESP32-S3 with a 4.3" touchscre
 
 First vehicle: a 2020 Toyota Tacoma TRD Off-Road V6. The design supports other trucks through vehicle profiles.
 
-**Status:** step 1 of [the plan](docs/plan.md) is done (scaffold). Nothing works on a truck yet.
+**Status:** steps 1–2 of [the plan](docs/plan.md) are done; step 3 (live display on simulated data) is ready for review. It builds and passes the desktop touch test, but hasn't run on a board yet. Nothing reads a truck yet.
+
+## Using the display (step 3)
+
+- **First boot:** pick the vehicle and tap **USE THIS**. The choice is saved.
+- **Swipe** left or right to change pages. The page follows your finger.
+- **Hold the status bar** (top strip) for 1 second to open **Settings**. Tap **<** to go back.
+- **Critical alert** (red banner, 3 beeps, repeated every minute): swipe the banner down, or hold it, to snooze it for 5 minutes.
+- **Notices** (amber): tap to close.
+- **Settings → Night mode** cycles Auto (7 PM–7 AM) / Always on / Off.
+- **Settings → Demo data** switches the simulated scenario: highway, towing (trans temperature climbs into a red alert after about 2½ minutes), trail in 4LO, diesel example, not synced for 18 days.
+- **Serial monitor** (115200): `n` next scenario, `r` forget the vehicle and reboot, `s` status.
 
 ## Layout
 
 | Folder | Contents |
 |---|---|
-| `firmware/` | Main firmware for the Waveshare ESP32-S3-Touch-LCD-4.3B (PlatformIO, Arduino framework) |
+| `firmware/` | Main firmware for the Waveshare ESP32-S3-Touch-LCD-4.3B (PlatformIO, Arduino framework): board drivers and the LVGL setup |
+| `ui/` | Screens, app logic (swipe, alerts, settings) and the data simulator. Plain LVGL, shared by the firmware and the desktop tools |
 | `desk-truck/` | Firmware for a spare ESP-WROOM-32 that imitates a truck on the desk, for testing without the vehicle |
 | `profiles/` | Vehicle profiles (step 4) |
 | `enclosure/` | 3D-printable housing (deferred) |
-| `docs/` | [Plan and decisions](docs/plan.md), [hardware notes](docs/hardware.md) |
+| `docs/` | [Plan and decisions](docs/plan.md), [hardware notes](docs/hardware.md), [mockups](docs/mockups/), [step 3 screenshots](docs/step3/) |
+| `tools/mockups/` | Desktop renderer for the mockups and the step 3 touch test |
 | `archive/pi-prototype/` | Earlier Raspberry Pi prototype (web display + Python OBD reader), kept for its design notes and Tacoma math |
 
 ## Build
@@ -24,6 +37,9 @@ pip install platformio
 cd firmware && pio run        # main board
 cd desk-truck && pio run      # desk test board
 pio run -t upload             # flash over USB-C
+
+# desktop: render mockups and run the touch test (needs gcc and LVGL 9.2.2 source)
+cd tools/mockups && make LVGL_DIR=path/to/lvgl && make simrun LVGL_DIR=path/to/lvgl
 ```
 
 ## Parts (Amazon)

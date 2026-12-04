@@ -187,6 +187,30 @@ static void hbar(lv_obj_t *parent, int x, int y, int w, int pct, lv_color_t c)
     lv_obj_set_style_radius(fg, 6, 0);
 }
 
+/* ------------------------------------------------------------------ touch actions */
+static ui_action_cb_t action_cb;
+void ui_set_action_cb(ui_action_cb_t cb) { action_cb = cb; }
+
+static void tap_event(lv_event_t *e)
+{
+    uintptr_t v = (uintptr_t)lv_event_get_user_data(e);
+    if (action_cb) action_cb((ui_action_t)(v >> 8), (int)(v & 0xFF));
+}
+
+/* make obj report `act` when tapped */
+static void on_tap(lv_obj_t *obj, ui_action_t act, int arg)
+{
+    lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(obj, tap_event, LV_EVENT_CLICKED, (void *)(((uintptr_t)act << 8) | (arg & 0xFF)));
+}
+
+void ui_make_unclickable(lv_obj_t *obj)
+{
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+    uint32_t n = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < n; i++) ui_make_unclickable(lv_obj_get_child(obj, i));
+}
+
 static lv_obj_t *page_root(lv_obj_t *parent)
 {
     lv_obj_t *pg = plain(parent);
@@ -205,6 +229,12 @@ const char *ui_page_title(ui_page_t p)
 
 lv_obj_t *ui_status_bar(lv_obj_t *parent, const char *title, int idx, int count, const ui_data_t *d)
 {
+    return ui_status_bar_ex(parent, title, idx, count, d, false);
+}
+
+lv_obj_t *ui_status_bar_ex(lv_obj_t *parent, const char *title, int idx, int count,
+                           const ui_data_t *d, bool back_arrow)
+{
     lv_obj_t *bar = plain(parent);
     lv_obj_set_size(bar, UI_W, UI_STATUS_H);
     lv_obj_set_style_bg_color(bar, P.bg, 0);
@@ -213,6 +243,14 @@ lv_obj_t *ui_status_bar(lv_obj_t *parent, const char *title, int idx, int count,
     lv_obj_t *t = text(bar, &font_small, P.text, title);
     lv_obj_set_style_text_letter_space(t, 3, 0);
     lv_obj_align(t, LV_ALIGN_LEFT_MID, 16, 0);
+    if (back_arrow) {   /* big touch target over the left of the bar */
+        lv_obj_t *hit = plain(bar);
+        lv_obj_set_size(hit, 300, UI_STATUS_H);
+        on_tap(hit, UI_ACT_BACK, 0);
+        lv_obj_t *a = text(bar, &lv_font_montserrat_22, P.text, LV_SYMBOL_LEFT);
+        lv_obj_align(a, LV_ALIGN_LEFT_MID, 16, 0);
+        lv_obj_align(t, LV_ALIGN_LEFT_MID, 50, 0);
+    }
 
     if (count > 0) {   /* page dots */
         lv_obj_t *dots = plain(bar);
@@ -289,10 +327,12 @@ static void page_tow(lv_obj_t *pg, const ui_data_t *d)
     static const int16_t conv[] = {176,179,183,188,193,198,203,207,210,213,216,218,220,221,222,223,224,225,225,226};
     static const int16_t cool[] = {196,196,197,197,198,198,199,199,200,200,201,201,202,202,202,203,203,203,203,203};
     char b[32];
+    bool live = d->hist_atf && d->hist_conv && d->hist_cool;
+    int n = live ? d->hist_len : 20;
     struct { const char *lbl; float v; const int16_t *h; int warn; ui_level_t l; } t[3] = {
-        { "ATF PAN",       d->atf_pan_f,  atf,  220, ui_level_atf(d->atf_pan_f) },
-        { "ATF CONVERTER", d->atf_conv_f, conv, 230, d->atf_conv_f >= 255 ? UI_LEVEL_CRIT : d->atf_conv_f >= 230 ? UI_LEVEL_WARN : UI_LEVEL_OK },
-        { "COOLANT",       d->coolant_f,  cool, 220, ui_level_coolant(d->coolant_f) },
+        { "ATF PAN",       d->atf_pan_f,  live ? d->hist_atf : atf,   220, ui_level_atf(d->atf_pan_f) },
+        { "ATF CONVERTER", d->atf_conv_f, live ? d->hist_conv : conv, 230, d->atf_conv_f >= 255 ? UI_LEVEL_CRIT : d->atf_conv_f >= 230 ? UI_LEVEL_WARN : UI_LEVEL_OK },
+        { "COOLANT",       d->coolant_f,  live ? d->hist_cool : cool, 220, ui_level_coolant(d->coolant_f) },
     };
     for (int i = 0; i < 3; i++) {
         int x = 12 + i * 263;
@@ -303,7 +343,7 @@ static void page_tow(lv_obj_t *pg, const ui_data_t *d)
         lv_obj_set_pos(v, 16, 40);
         lv_obj_t *u = text(tl, &font_mid, P.dim, "\xC2\xB0" "F");
         lv_obj_align_to(u, v, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -8);
-        sparkline(tl, 16, 140, 214, 110, t[i].h, 20, 150, 260, t[i].warn);
+        if (n >= 2) sparkline(tl, 16, 140, 214, 110, t[i].h, n, 150, 260, t[i].warn);
         lv_obj_t *span = text(tl, &font_label, P.dim, "last 10 min");
         lv_obj_align(span, LV_ALIGN_BOTTOM_RIGHT, -16, -12);
         apply_level(tl, t[i].l);
@@ -513,6 +553,13 @@ lv_obj_t *ui_page(lv_obj_t *parent, ui_page_t page, const ui_data_t *d)
 }
 
 /* ------------------------------------------------------------------ banner */
+static void banner_snooze_event(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_GESTURE &&
+        lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_BOTTOM) return;
+    if (action_cb) action_cb(UI_ACT_BANNER_SNOOZE, 0);
+}
+
 lv_obj_t *ui_banner(lv_obj_t *parent, const char *msg, ui_level_t level)
 {
     bool crit = level == UI_LEVEL_CRIT;
@@ -530,8 +577,19 @@ lv_obj_t *ui_banner(lv_obj_t *parent, const char *msg, ui_level_t level)
     if (!crit) {   /* notices get a close mark; critical alerts are dismissed by swiping down */
         lv_obj_t *x = text(b, &font_mid, P.on_banner, "\xC3\x97");
         lv_obj_align(x, LV_ALIGN_RIGHT_MID, -20, 0);
+        on_tap(b, UI_ACT_BANNER_CLOSE, 0);
+    } else {
+        lv_obj_remove_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(b, banner_snooze_event, LV_EVENT_GESTURE, NULL);
+        lv_obj_add_event_cb(b, banner_snooze_event, LV_EVENT_LONG_PRESSED, NULL);
     }
     return b;
+}
+
+void ui_banner_set_text(lv_obj_t *banner, const char *msg)
+{
+    lv_obj_t *l = lv_obj_get_child(banner, 0);
+    if (l && strcmp(lv_label_get_text(l), msg) != 0) lv_label_set_text(l, msg);
 }
 
 /* ------------------------------------------------------------------ setup & settings */
@@ -550,16 +608,23 @@ static lv_obj_t *chip(lv_obj_t *parent, const char *s, bool selected)
     return c;
 }
 
+static const char *MAKES[] = { "Toyota", "Ford", "Chevy / GMC", "Ram", "Jeep", "Nissan", "Generic OBD-II" };
+int         ui_make_count(void) { return (int)(sizeof MAKES / sizeof *MAKES); }
+const char *ui_make_name(int i) { return i >= 0 && i < ui_make_count() ? MAKES[i] : ""; }
+
 lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d)
 {
-    (void)d;
     lv_obj_t *pg = page_root(parent);
+    int mk = d->setup_make >= 0 && d->setup_make < ui_make_count() ? d->setup_make : 0;
 
     lv_obj_t *card = box(pg, 12, 0, 776, 178);
-    caption(card, "DETECTED FROM VIN");
-    lv_obj_t *name = text(card, &font_value, P.value, "Toyota Tacoma");
+    /* Toyota: the VIN match (the owner's truck). Others: generic until step 4 profiles. */
+    caption(card, mk == 0 ? "DETECTED FROM VIN" : "SELECTED");
+    lv_obj_t *name = text(card, &font_value, P.value, mk == 0 ? "Toyota Tacoma" : MAKES[mk]);
     lv_obj_set_pos(name, 16, 44);
-    lv_obj_t *sub = text(card, &font_small, P.dim, "2020 \xC2\xB7 3.5L V6 \xC2\xB7 6-speed automatic \xC2\xB7 4x4");
+    lv_obj_t *sub = text(card, &font_small, P.dim, mk == 0
+        ? "2020 \xC2\xB7 3.5L V6 \xC2\xB7 6-speed automatic \xC2\xB7 4x4"
+        : "Standard OBD-II data (profiles: step 4)");
     lv_obj_set_pos(sub, 18, 122);
     lv_obj_t *btn = plain(card);
     lv_obj_set_size(btn, 220, 64);
@@ -570,6 +635,7 @@ lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d)
     lv_obj_t *bl = text(btn, &font_small, P.bg, "USE THIS");
     lv_obj_set_style_text_letter_space(bl, 2, 0);
     lv_obj_center(bl);
+    on_tap(btn, UI_ACT_USE_VEHICLE, mk);
 
     lv_obj_t *tire = box(pg, 12, 190, 300, 226);
     caption(tire, "TIRE SIZE");
@@ -582,6 +648,7 @@ lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d)
     lv_obj_t *tc = text(tire, &font_label, P.dim, "TAP TO CHANGE");
     lv_obj_set_style_text_letter_space(tc, 2, 0);
     lv_obj_align(tc, LV_ALIGN_BOTTOM_LEFT, 18, -16);
+    on_tap(tire, UI_ACT_EDIT_TIRE, 0);
 
     lv_obj_t *other = box(pg, 324, 190, 464, 226);
     caption(other, "OR CHOOSE A DIFFERENT VEHICLE");
@@ -591,8 +658,7 @@ lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d)
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_column(grid, 10, 0);
     lv_obj_set_style_pad_row(grid, 12, 0);
-    const char *makes[] = { "Toyota", "Ford", "Chevy / GMC", "Ram", "Jeep", "Nissan", "Generic OBD-II" };
-    for (unsigned i = 0; i < sizeof makes / sizeof *makes; i++) chip(grid, makes[i], i == 0);
+    for (int i = 0; i < ui_make_count(); i++) on_tap(chip(grid, MAKES[i], i == mk), UI_ACT_PICK_MAKE, i);
     return pg;
 }
 
@@ -602,25 +668,34 @@ lv_obj_t *ui_settings(lv_obj_t *parent, const ui_data_t *d)
     lv_obj_t *list = box(pg, 12, 0, 776, 416);
     char sync[64];
     snprintf(sync, sizeof sync, "last sync %d days ago \xC2\xB7 29.1 GB free", d->days_since_sync);
-    const char *rows[][2] = {
-        { "Vehicle",               "2020 Toyota Tacoma \xC2\xB7 3.5L V6" },
-        { "Tire size",             "285/70R17 \xC2\xB7 32.7\"" },
-        { "Units",                 "\xC2\xB0" "F \xC2\xB7 mph \xC2\xB7 psi" },
-        { "Stay awake after shutoff", "10 min" },
-        { "Low-battery cutoff",    "12.2 V" },
-        { "Night mode",            "Auto \xC2\xB7 7 PM \xE2\x80\x93 7 AM" },
-        { "Home WiFi & alert limits", "Set up from your phone" },
-        { "Trip storage",          sync },
+    char veh[64];
+    snprintf(veh, sizeof veh, "%s", d->vehicle_name && *d->vehicle_name ? d->vehicle_name : "Not set");
+    const char *rows[UI_ROW_COUNT][2] = {
+        [UI_ROW_VEHICLE]    = { "Vehicle",               veh },
+        [UI_ROW_TIRES]      = { "Tire size",             "285/70R17 \xC2\xB7 32.7\"" },
+        [UI_ROW_UNITS]      = { "Units",                 "\xC2\xB0" "F \xC2\xB7 mph \xC2\xB7 psi" },
+        [UI_ROW_STAY_AWAKE] = { "Stay awake after shutoff", "10 min" },
+        [UI_ROW_LOW_BATT]   = { "Low-battery cutoff",    "12.2 V" },
+        [UI_ROW_NIGHT]      = { "Night mode",            d->night_mode_text ? d->night_mode_text : "Auto \xC2\xB7 7 PM \xE2\x80\x93 7 AM" },
+        [UI_ROW_WIFI]       = { "Home WiFi & alert limits", "Set up from your phone" },
+        [UI_ROW_STORAGE]    = { "Trip storage",          sync },
+        [UI_ROW_DEMO]       = { "Demo data",             d->demo_text },
     };
-    const int n = sizeof rows / sizeof *rows, rh = 51;
+    const int n = d->demo_text ? UI_ROW_COUNT : UI_ROW_DEMO;
+    const int rh = 408 / n;
     for (int i = 0; i < n; i++) {
         int y = 4 + i * rh;
+        lv_obj_t *hit = plain(list);   /* whole row is the touch target */
+        lv_obj_set_pos(hit, 0, y);
+        lv_obj_set_size(hit, 772, rh);
+        on_tap(hit, UI_ACT_SETTINGS_ROW, i);
+        int ty = y + (rh - 26) / 2;
         lv_obj_t *k = text(list, &font_small, P.text, rows[i][0]);
-        lv_obj_set_pos(k, 20, y + 13);
-        lv_obj_t *v = text(list, &font_small, P.dim, rows[i][1]);
-        lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -46, y + 13);
+        lv_obj_set_pos(k, 20, ty);
+        lv_obj_t *v = text(list, &font_small, i == UI_ROW_DEMO ? P.warn : P.dim, rows[i][1]);
+        lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -46, ty);
         lv_obj_t *ch = text(list, &lv_font_montserrat_16, P.dim, LV_SYMBOL_RIGHT);
-        lv_obj_align(ch, LV_ALIGN_TOP_RIGHT, -18, y + 17);
+        lv_obj_align(ch, LV_ALIGN_TOP_RIGHT, -18, ty + 4);
         if (i < n - 1) {
             lv_obj_t *sep = plain(list);
             lv_obj_set_size(sep, 736, 1);

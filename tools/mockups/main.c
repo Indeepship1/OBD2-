@@ -101,7 +101,7 @@ int main(void)
     lv_display_set_flush_cb(disp, flush_cb);
 
     ui_data_t d = {
-        .vehicle_name = "2020 Toyota Tacoma", .clock = "4:12", .night = false,
+        .vehicle_name = "2020 Toyota Tacoma \xC2\xB7 3.5L V6", .clock = "4:12", .night = false,
         .obd_link = true, .gps_sats = 11, .days_since_sync = 2, .low_range = false,
         .atf_pan_f = 176, .atf_conv_f = 188, .coolant_f = 197, .iat_f = 88,
         .battery_v = 14.3f, .load_pct = 34, .throttle_pct = 18, .gear = 6,

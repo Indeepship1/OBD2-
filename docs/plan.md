@@ -4,9 +4,9 @@ Each step is approved by the owner before it starts.
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Repo setup: firmware scaffold builds, docs, Pi prototype archived | **done** (not yet pushed: repo access) |
-| 2 | Page mockups at 800×480, rendered with LVGL: Vitals, Tow, Trail, Track, Diesel, Diag, vehicle picker, settings, day/night, alert ([docs/mockups](mockups/)) | **ready for review** |
-| 3 | Display firmware with simulated data: finger-following swipe, alerts, night mode, vehicle picker | — |
+| 1 | Repo setup: firmware scaffold builds, docs, Pi prototype archived | **done** |
+| 2 | Page mockups at 800×480, rendered with LVGL: Vitals, Tow, Trail, Track, Diesel, Diag, vehicle picker, settings, day/night, alert ([docs/mockups](mockups/)) | **done** (approved) |
+| 3 | Display firmware with simulated data: finger-following swipe, alerts, night mode, vehicle picker ([docs/step3](step3/)) | **ready for review**: builds; desktop touch test passes; not yet run on a board |
 | 4 | Vehicle profiles: generic mode, 2020 Tacoma TRD Off-Road in full, other makes incl. diesel, each value marked verified/unverified | — |
 | 5 | Truck interface firmware: CAN + ISO-TP, polling scheduler, GPS, microSD trip log, power management. Desk-tested against `desk-truck/` | — |
 | 6 | Build guide, wiring diagram, bench checklist incl. sleep-current measurement | — |

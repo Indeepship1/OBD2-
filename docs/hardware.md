@@ -12,6 +12,31 @@ Confirmed from Waveshare's wiki (ESP32-S3-Touch-LCD-4.3B):
 - **Also:** RTC battery socket (keeps time while asleep); 3.7 V Li-ion connector (not used)
 - **Connections:** CAN, I2C, RS485 and the isolated I/O come out on 3.5 mm screw terminals. **There is no free UART connector**, so the GPS must use I2C.
 
+## Pins used by the firmware
+
+From Waveshare's wiki for the 4.3B.
+
+| Function | Pins |
+|---|---|
+| RGB LCD | HSYNC 46, VSYNC 3, DE 5, PCLK 7; B3–B7 = 14, 38, 18, 17, 10; G2–G7 = 39, 0, 45, 48, 47, 21; R3–R7 = 1, 2, 42, 41, 40 |
+| I2C bus (CH422G, GT911 touch, RTC, I2C terminal) | SDA 8, SCL 9 |
+| Touch interrupt | 4 |
+| CAN | TX 15, RX 16 |
+| microSD (SPI) | MOSI 11, SCK 12, MISO 13; CS on CH422G EXIO4 |
+| RS485 | RX 43, TX 44 |
+
+CH422G expander: EXIO1 touch reset, EXIO2 backlight, EXIO3 LCD reset, EXIO4 SD chip select, EXIO0/EXIO5 isolated inputs DI0/DI1. Isolated outputs DO0/DO1 are its open-drain outputs; **DO0 drives the alert beeper**.
+
+### To verify on the first power-up
+
+These come from Waveshare's published defaults and are marked `VERIFY` in `firmware/src/board.cpp`:
+
+- **Panel timings** (16 MHz pixel clock, porches 8/8, pulse 4). A shifted or flickering picture means adjust these.
+- **Touch orientation.** If taps land mirrored, flip the swap/invert flags.
+- **Beeper polarity on DO0.**
+
+The firmware uses ESP-IDF 4.4's RGB driver (Arduino-ESP32 2.0.17), which has one frame buffer in PSRAM. Some tearing is possible during swipes. If it bothers you, moving to Arduino-ESP32 3.x (ESP-IDF 5) allows double buffering.
+
 ## Truck connection
 
 | OBD-II pin | Signal | Goes to |

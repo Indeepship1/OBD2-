@@ -2,8 +2,8 @@
 //
 // Plain LVGL with no hardware calls, so the same code runs on the
 // ESP32-S3 board and in the desktop mockup/simulator tool (tools/mockups).
-// Step 2 builds static pages from a sample data snapshot. Step 3 adds live
-// updates, swipe navigation and input handling on top of these builders.
+// The builders here draw one screen from a data snapshot. app.c (step 3) keeps
+// them live: swipe navigation, periodic redraws, alerts and touch actions.
 #pragma once
 
 #include <stdbool.h>
@@ -66,7 +66,43 @@ typedef struct {
     float stft_b1, ltft_b1, stft_b2, ltft_b2;
     const char *vin_masked, *protocol;
     int supported_pids;
+
+    /* 10-minute trends for the Tow page (oldest first). NULL = sample curves. */
+    const int16_t *hist_atf, *hist_conv, *hist_cool;
+    int hist_len;
+
+    /* clock as 0-23 hour, for automatic night mode */
+    int hour24;
+
+    /* setup & settings screens */
+    int setup_make;               /* index into ui_makes(); 0 = Toyota */
+    bool setup_first_boot;        /* no vehicle chosen yet: no back arrow */
+    const char *night_mode_text;  /* settings value, e.g. "Auto, 7 PM-7 AM"; NULL = default */
+    const char *demo_text;        /* simulated-data scenario; NULL hides the row */
 } ui_data_t;
+
+/* Touch actions reported by the builders. app.c handles them. */
+typedef enum {
+    UI_ACT_USE_VEHICLE,      /* vehicle setup: USE THIS */
+    UI_ACT_PICK_MAKE,        /* arg = make index */
+    UI_ACT_EDIT_TIRE,
+    UI_ACT_SETTINGS_ROW,     /* arg = row (ui_settings_row_t) */
+    UI_ACT_BACK,             /* back arrow on setup/settings */
+    UI_ACT_BANNER_CLOSE,     /* tap on a notice banner */
+    UI_ACT_BANNER_SNOOZE,    /* swipe down / hold on a critical banner */
+} ui_action_t;
+
+typedef enum {
+    UI_ROW_VEHICLE, UI_ROW_TIRES, UI_ROW_UNITS, UI_ROW_STAY_AWAKE, UI_ROW_LOW_BATT,
+    UI_ROW_NIGHT, UI_ROW_WIFI, UI_ROW_STORAGE, UI_ROW_DEMO, UI_ROW_COUNT
+} ui_settings_row_t;
+
+typedef void (*ui_action_cb_t)(ui_action_t action, int arg);
+void ui_set_action_cb(ui_action_cb_t cb);
+
+/* Makes offered on the vehicle setup screen. */
+int         ui_make_count(void);
+const char *ui_make_name(int i);
 
 /* Alert thresholds come from the vehicle profile in later steps. */
 ui_level_t ui_level_atf(float f);
@@ -76,12 +112,20 @@ ui_level_t ui_level_battery(float v);
 void      ui_theme_set_night(bool night);
 
 /* Builders. Each returns the created object; coordinates are relative to parent. */
+/* page_idx < 0 marks a sub-screen (setup/settings); back_arrow adds a "<" before the title. */
 lv_obj_t *ui_status_bar(lv_obj_t *parent, const char *title, int page_idx, int page_count,
                         const ui_data_t *d);
+lv_obj_t *ui_status_bar_ex(lv_obj_t *parent, const char *title, int page_idx, int page_count,
+                           const ui_data_t *d, bool back_arrow);
 lv_obj_t *ui_page(lv_obj_t *parent, ui_page_t page, const ui_data_t *d);
 lv_obj_t *ui_vehicle_setup(lv_obj_t *parent, const ui_data_t *d);
 lv_obj_t *ui_settings(lv_obj_t *parent, const ui_data_t *d);
 lv_obj_t *ui_banner(lv_obj_t *parent, const char *text, ui_level_t level);
+void      ui_banner_set_text(lv_obj_t *banner, const char *text);
+
+/* Clears LV_OBJ_FLAG_CLICKABLE on obj and all descendants, so presses fall
+ * through to whatever is underneath (used for the live status bar). */
+void      ui_make_unclickable(lv_obj_t *obj);
 
 const char *ui_page_title(ui_page_t page);
 
